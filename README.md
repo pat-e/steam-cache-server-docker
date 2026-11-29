@@ -74,22 +74,24 @@ Key things to customize in `docker-compose.yml`:
 
 ```yaml
 services:
-  steam-cache:
+  steam-cache-server:
     image: ghcr.io/pat-e/steam-cache-server-docker:latest
-    container_name: steam-cache
+    container_name: steam-cache-server
     hostname: docker
     restart: unless-stopped
-    shm_size: 512m
+    shm_size: "512m"
+    stop_grace_period: 30s
     environment:
-      - USER_ID=1000
-      - GROUP_ID=1000
-      - TZ=Europe/Berlin
-      - KEEP_APP_RUNNING=1
-      - DISPLAY_WIDTH=1600
-      - DISPLAY_HEIGHT=900
-      - SUP_GROUP_IDS=992                 # host 'render' GID for /dev/dri
+      USER_ID: "1000"
+      GROUP_ID: "1000"
+      TZ: "Europe/Berlin"
+      KEEP_APP_RUNNING: "1"
+      DISPLAY_WIDTH: "1600"
+      DISPLAY_HEIGHT: "900"
+      SERVICES_GRACETIME: "20000"
+      SUP_GROUP_IDS: "992"                # host 'render' GID for /dev/dri
     volumes:
-      - /path/to/appdata/steam-cache:/config
+      - /path/to/appdata/steam-cache-server:/config
       - /mnt/nas/steam:/mnt/games         # NAS / NFS library
       - /mnt/local-disk/steam:/mnt/local  # local disk library
     devices:
@@ -101,6 +103,16 @@ services:
       default:                            # reachable by a reverse proxy on the same stack (:5800)
       macvlan_net:
         ipv4_address: 192.168.0.50        # dedicated LAN IP for Steam transfers
+
+networks:
+  macvlan_net:
+    driver: macvlan
+    driver_opts:
+      parent: eth0                        # host NIC attached to your LAN
+    ipam:
+      config:
+        - subnet: 192.168.0.0/24
+          gateway: 192.168.0.1
 ```
 
 </details>
@@ -252,6 +264,7 @@ Check `docker logs steam-cache-server` to verify which mode was chosen (`GPU ren
 | `STEAM_GPU` | `auto` | Rendering mode: `auto`, `on`, or `off`. |
 | `STEAM_GUI_FOCUS_NOTICE` | `1` | Set to `0` to suppress the one-time first-run setup notice. |
 | `STEAM_EXTRA_ARGS` | *(empty)* | Extra CLI flags passed to `steam` (e.g. `-no-cef-sandbox`). **Never** pass `-tenfoot` or `-gamepadui` — Big Picture mode cannot serve LAN transfers. |
+| `LANG` | `en_US.UTF-8` | Locale (pre-generated in the image). |
 
 ### Useful Baseimage Environment Variables
 
@@ -263,7 +276,7 @@ Check `docker logs steam-cache-server` to verify which mode was chosen (`GPU ren
 | `DISPLAY_WIDTH`, `DISPLAY_HEIGHT` | `1600` / `900` | Virtual X11 display resolution. |
 | `SUP_GROUP_IDS` | Host `render` GID | Required only when passing `/dev/dri` for GPU acceleration. |
 | `VNC_PASSWORD` | *(choose one)* | Password-protects the noVNC web UI and VNC port. |
-| `LANG` | `en_US.UTF-8` | Locale (pre-generated in the image). |
+| `SERVICES_GRACETIME` | `20000` | Milliseconds Steam gets to exit cleanly on `docker stop` (baseimage default `5000`). Keep it below `stop_grace_period`. |
 
 ### Volumes & Container Resources
 
@@ -272,6 +285,7 @@ Check `docker logs steam-cache-server` to verify which mode was chosen (`GPU ren
 | `/config` | Persistent Steam client installation, login session, and settings. **Keep on fast local disk.** |
 | `/mnt/games` *(or any path)* | One or more game library directories (local disk or network share). |
 | `shm_size: "512m"` | Recommended to prevent Steam's embedded browser (CEF) from crashing on Docker's 64 MB `/dev/shm` default. |
+| `stop_grace_period: 30s` | Docker otherwise kills the container 10 s after `docker stop`, which can cut Steam off while it saves download state. |
 
 ---
 
@@ -290,7 +304,7 @@ security_opt:
   - apparmor:unconfined   # only needed on AppArmor hosts (e.g. Debian/Ubuntu)
 ```
 
-*(Host requirement: unprivileged user namespaces must be permitted. On Ubuntu 23.10+, `kernel.apparmor_restrict_unprivileged_userns=1` may restrict them.)*
+*(Host requirement: unprivileged user namespaces must be permitted. On Ubuntu 23.10+, `kernel.apparmor_restrict_unprivileged_userns=1` may restrict them. To lift the restriction on the host, run `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` and persist it in `/etc/sysctl.d/60-userns.conf`. This applies host-wide, so weigh it against writing a dedicated AppArmor profile.)*
 
 <details>
 <summary><strong>Hardening checklist &amp; troubleshooting bubblewrap / webhelper crashes</strong></summary>
@@ -331,6 +345,7 @@ docker exec -u 1000:1000 steam-cache-server unshare -U true && echo ok
 - **Manual context-menu toggle:** The Openbox context-menu focus setting cannot be safely pre-seeded in Steam's LevelDB store (see [First-Run Setup](#first-run-setup)).
 - **Folder picker D-Bus dependency:** Steam's **Add Drive** dialog relies on `xdg-desktop-portal` over a private session D-Bus without systemd. If the dialog opens empty or fails to appear, check `/config/.steam/root/logs/console_log.txt` for `desktop portal` messages.
 - **Self-updating client:** Steam manages its own client binaries inside `/config`, so rebuilding or updating the Docker image does not change the installed Steam client version.
+- **Image updates follow the base image:** A new image is published only when something changes, usually a new `jlesage/baseimage-gui` release picked up by Dependabot. Run `docker compose pull && docker compose up -d` to apply it; when nothing changed, the pull finds nothing to download.
 
 ---
 
@@ -341,11 +356,13 @@ docker exec -u 1000:1000 steam-cache-server unshare -U true && echo ok
 
 | Path | Role |
 | --- | --- |
-| [`Dockerfile`](Dockerfile) | Debian 13 `jlesage/baseimage-gui` image with 32-bit libraries, Mesa (software + AMD/Intel GPU drivers), Valve's `steam.deb`, locales, D-Bus, and `xdg-desktop-portal-gtk` (includes a `/var/log` symlink workaround for Debian 13 `apt`). |
+| [`Dockerfile`](Dockerfile) | Pinned Debian 13 `jlesage/baseimage-gui` image with 32-bit libraries, Mesa (software + AMD/Intel GPU drivers), Valve's `steam-launcher` package (pinned version, SHA-256 checked), locales, D-Bus, and `xdg-desktop-portal-gtk` (includes a `/var/log` symlink workaround for Debian 13 `apt`). |
 | [`rootfs/startapp.sh`](rootfs/startapp.sh) | Entrypoint run as `USER_ID:GROUP_ID`: detects GPU/software mode, starts a private D-Bus session bus, shows the one-time notice, and launches `steam -nofriendsui` in desktop mode. |
 | [`rootfs/etc/openbox/main-window-selection.xml`](rootfs/etc/openbox/main-window-selection.xml) | Maximizes only the main Steam window while letting menus and dialogs float freely. |
 | [`rootfs/etc/xdg-desktop-portal/portals.conf`](rootfs/etc/xdg-desktop-portal/portals.conf) | Configures `xdg-desktop-portal` to use the GTK backend. |
-| [`.github/workflows/publish.yml`](.github/workflows/publish.yml) | Builds `linux/amd64` on pushes to `main` and `v*` tags, attaches build attestations, pushes to `ghcr.io/pat-e/steam-cache-server-docker` (`latest`, `sha-<commit>`, and `1.2.3`/`1.2` for `v1.2.3`), and verifies anonymous `docker pull` works. |
+| [`.github/workflows/publish.yml`](.github/workflows/publish.yml) | Lints `startapp.sh`/`build.sh` (ShellCheck) and the `Dockerfile` (Hadolint), builds `linux/amd64` on pushes to `main` and `v*` tags, attaches build attestations, pushes to `ghcr.io/pat-e/steam-cache-server-docker` (`latest`, `sha-<commit>`, and `1.2.3`/`1.2` for `v1.2.3`), and verifies anonymous `docker pull` works. Pull requests lint and build only. |
+| [`.github/dependabot.yml`](.github/dependabot.yml) | Weekly check for a new `jlesage/baseimage-gui` release and newer GitHub Actions. Opens a PR only when there is one; merging it publishes a fresh image. |
+| [`.hadolint.yaml`](.hadolint.yaml) | Hadolint settings for the `Dockerfile`. |
 
 </details>
 

@@ -2,8 +2,8 @@
 .github
 img
 .gitignore
+.hadolint.yaml
 README.md
 LICENSE
 build.sh
-tests
 docker-compose*.yml

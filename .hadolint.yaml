@@ -1,0 +1,6 @@
+# Dockerfile lint settings (used by the lint job in publish.yml).
+ignored:
+  # Pinning every apt package version would break on each Debian point
+  # release. Debian stable only ships security and bug fixes, so installing
+  # the current version is what we want.
+  - DL3008

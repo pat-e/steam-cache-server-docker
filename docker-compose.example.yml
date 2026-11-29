@@ -26,6 +26,9 @@ services:
       KEEP_APP_RUNNING: "1"         # restart Steam if it exits or crashes
       DISPLAY_WIDTH: "1600"
       DISPLAY_HEIGHT: "900"
+      # Give Steam up to 20 s to exit cleanly on `docker stop` (baseimage
+      # default: 5 s). Keep it below stop_grace_period further down.
+      SERVICES_GRACETIME: "20000"
       # Optional: GPU mode, see the "Optional: GPU" block below.
       # SUP_GROUP_IDS: "<render-gid>"
       # STEAM_GPU: "auto"           # auto (default) | on | off
@@ -42,6 +45,11 @@ services:
     # Steam's embedded browser (CEF) uses /dev/shm; Docker's 64 MB default
     # can make the UI crash.
     shm_size: "512m"
+
+    # Docker kills the container 10 s after `docker stop` by default, which
+    # can cut Steam off while it saves download state. Must be longer than
+    # SERVICES_GRACETIME above.
+    stop_grace_period: 30s
 
     # ---- Privileges ----------------------------------------------------------
     # Current Steam starts its UI process (steamwebhelper) inside Valve's

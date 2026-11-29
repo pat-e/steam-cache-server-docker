@@ -1,0 +1,23 @@
+# Dependabot checks weekly and opens a PR only when something changed:
+#   docker          the pinned jlesage/baseimage-gui tag in the Dockerfile
+#   github-actions  the SHA-pinned actions in .github/workflows/
+# The PR runs the build without publishing. Merging it to main publishes a
+# new image, so `docker compose pull` only finds an update when one exists.
+version: 2
+updates:
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: deps
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci
+    groups:
+      github-actions:
+        patterns: ['*']

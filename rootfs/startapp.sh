@@ -24,13 +24,19 @@ chmod 700 "$XDG_RUNTIME_DIR"
 # SUP_GROUP_IDS=<host render group id>). Otherwise fall back to software GL
 # and disable GPU use in Steam's embedded browser (CEF).
 # STEAM_GPU=on / off forces the choice.
+gpu_mode="${STEAM_GPU:-auto}"
+case "$gpu_mode" in
+    auto|on|1|true|off|0|false) ;;
+    *) log "WARNING: unknown STEAM_GPU=\"$gpu_mode\" (expected auto, on or off); using auto"
+       gpu_mode=auto ;;
+esac
 gpu_usable=0
 for node in /dev/dri/renderD*; do
     if [ -c "$node" ] && [ -r "$node" ] && [ -w "$node" ]; then
         gpu_usable=1; break
     fi
 done
-case "${STEAM_GPU:-auto}" in
+case "$gpu_mode" in
     on|1|true)
         use_gpu=1
         [ "$gpu_usable" = 1 ] || log "WARNING: STEAM_GPU=on but no usable /dev/dri/renderD* (missing device or SUP_GROUP_IDS?)" ;;
