@@ -1,0 +1,9 @@
+.git
+.github
+img
+.gitignore
+README.md
+LICENSE
+build.sh
+tests
+docker-compose*.yml
